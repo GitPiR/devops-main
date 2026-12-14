@@ -37,7 +37,8 @@ def creer_app():
         if random.random() < chaos["erreurs"]:
             return jsonify(erreur="panne simulée"), 500
         return jsonify(service="api", version=os.environ.get("VERSION", "dev"),
-                       jeton_present=bool(os.environ.get("JETON")))
+                       jeton_present=bool(os.environ.get("JETON")),
+                       message="déployée par le pipeline")
 
     @app.get("/healthz")
     def healthz():
