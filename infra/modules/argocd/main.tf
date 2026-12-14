@@ -7,3 +7,34 @@ resource "helm_release" "argocd" {
   version          = var.version_chart
   timeout          = 600
 }
+
+# Application « racine » : elle surveille deploy/argocd/ et crée les Applications qu'elle y trouve.
+resource "helm_release" "racine" {
+  name       = "racine"
+  namespace  = "argocd"
+  repository = "https://argoproj.github.io/argo-helm"
+  chart      = "argocd-apps"
+  version    = var.version_chart_apps
+  depends_on = [helm_release.argocd]
+
+  values = [yamlencode({
+    applications = {
+      racine = {
+        namespace = "argocd"
+        project   = "default"
+        source = {
+          repoURL        = var.depot
+          targetRevision = "main"
+          path           = "deploy/argocd"
+        }
+        destination = {
+          server    = "https://kubernetes.default.svc"
+          namespace = "argocd"
+        }
+        syncPolicy = {
+          automated = { prune = true, selfHeal = true }
+        }
+      }
+    }
+  })]
+}

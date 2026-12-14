@@ -13,9 +13,11 @@ provider "helm" {
 }
 
 module "argocd" {
-  source        = "./modules/argocd"
-  version_chart = var.version_argocd
-  depends_on    = [module.cluster]
+  source             = "./modules/argocd"
+  version_chart      = var.version_argocd
+  version_chart_apps = var.version_argocd_apps
+  depot              = var.depot
+  depends_on         = [module.cluster]
 }
 
 moved {
