@@ -42,29 +42,48 @@ jobs:
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
 
-      # 1. Construire, sans pousser : l'image est chargée dans le Docker du runner pour être scannée.
-      #    Un build multi-architecture ne peut pas être chargé : on scanne l'image amd64,
-      #    construite depuis le même Dockerfile, donc avec les mêmes paquets.
-      - name: Construire l'image
+      # 1. Construire, sans pousser, chaque architecture séparément : un build multi-architecture
+      #    ne peut pas être chargé dans le Docker du runner, et il faut l'y charger pour le scanner.
+      - name: Construire l'image amd64
         uses: docker/build-push-action@v7
         with:
           context: app
           platforms: linux/amd64
           build-args: VERSION=${{ env.TAG }}
-          tags: ${{ env.IMAGE }}:${{ env.TAG }}
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}-amd64
           load: true
           push: false
 
-      # 2. Scanner : une image vulnérable n'atteint jamais la registry, donc jamais le cluster.
-      - name: Scanner l'image (bloquant)
+      - name: Construire l'image arm64
+        uses: docker/build-push-action@v7
+        with:
+          context: app
+          platforms: linux/arm64
+          build-args: VERSION=${{ env.TAG }}
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}-arm64
+          load: true
+          push: false
+
+      # 2. Scanner les deux : celle qui tourne sur un Mac Apple Silicon est l'arm64.
+      #    Une image vulnérable n'atteint jamais la registry, donc jamais le cluster.
+      - name: Scanner l'image amd64 (bloquant)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: ${{ env.IMAGE }}:${{ env.TAG }}
+          image-ref: ${{ env.IMAGE }}:${{ env.TAG }}-amd64
           severity: HIGH,CRITICAL      # ne bloquer que sur ce qui est grave
           ignore-unfixed: true         # ... et que l'on peut corriger
           exit-code: "1"               # faire échouer le pipeline
 
-      # 3. Pousser, pour amd64 et arm64 (le cache de buildx évite de refaire la partie amd64).
+      - name: Scanner l'image arm64 (bloquant)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ env.TAG }}-arm64
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      # 3. Pousser les deux architectures sous un seul tag. Les couches viennent du cache de
+      #    buildx : ce sont celles qui viennent d'être scannées, pas une nouvelle construction.
       - name: Pousser l'image
         uses: docker/build-push-action@v7
         with:
