@@ -7,4 +7,4 @@ resources:
 images:
 - name: api
   newName: ghcr.io/gitpir/devops-main
-  newTag: 2eccac0e
+  newTag: 084f831a
