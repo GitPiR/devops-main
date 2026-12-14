@@ -1,0 +1,54 @@
+# Construit l'image de l'API, la pousse sur ghcr.io, et écrit son tag dans l'overlay dev.
+# Le pipeline ne touche jamais au cluster : ArgoCD voit le commit du tag et déploie.
+name: pipeline
+
+on:
+  push:
+    branches: [main]
+    paths: ["app/**"]          # seulement quand l'application change : le commit du tag ne touche que deploy/
+
+permissions:
+  contents: write              # pousser le commit du tag
+  packages: write              # pousser l'image dans ghcr.io
+
+concurrency:
+  group: pipeline              # deux exécutions à la suite ne se disputent pas le push du tag
+  cancel-in-progress: false
+
+jobs:
+  construire-et-deployer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0       # historique complet : le rebase avant le push en a besoin
+
+      - name: Calculer le tag et le nom de l'image
+        run: |
+          echo "TAG=${GITHUB_SHA::8}" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Construire et pousser l'image
+        run: |
+          docker build --build-arg VERSION="$TAG" -t "$IMAGE:$TAG" app
+          docker push "$IMAGE:$TAG"
+
+      - name: Écrire le nouveau tag dans git
+        run: |
+          cd deploy/overlays/dev
+          kustomize edit set image "api=$IMAGE:$TAG"
+          git config user.name pipeline-ci
+          git config user.email pipeline-ci@users.noreply.github.com
+          if git diff --quiet; then
+            echo "Le tag $TAG est déjà déployé en dev : rien à commiter."
+            exit 0
+          fi
+          git commit -am "Déploie l'image $TAG en dev"
+          git pull --rebase origin main   # au cas où un commit est arrivé pendant le build
+          git push origin HEAD:main
