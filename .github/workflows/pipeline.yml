@@ -5,7 +5,10 @@ name: pipeline
 on:
   push:
     branches: [main]
-    paths: ["app/**"]          # seulement quand l'application change : le commit du tag ne touche que deploy/
+    paths:                     # le commit du tag ne touche que deploy/ : il ne relance pas le pipeline
+      - "app/**"               # l'application a changé
+      - ".github/workflows/**" # le pipeline a changé : l'image en dev doit en être issue
+  workflow_dispatch:           # relance à la main, depuis l'onglet Actions
 
 permissions:
   contents: write              # pousser le commit du tag
@@ -19,7 +22,7 @@ jobs:
   construire-et-deployer:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0       # historique complet : le rebase avant le push en a besoin
 
@@ -28,16 +31,25 @@ jobs:
           echo "TAG=${GITHUB_SHA::8}" >> "$GITHUB_ENV"
           echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Le runner est en amd64, un cluster kind sur Mac Apple Silicon est en arm64 :
+      # l'image est construite pour les deux.
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+
       - name: Construire et pousser l'image
-        run: |
-          docker build --build-arg VERSION="$TAG" -t "$IMAGE:$TAG" app
-          docker push "$IMAGE:$TAG"
+        uses: docker/build-push-action@v7
+        with:
+          context: app
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ env.TAG }}
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}
+          push: true
 
       - name: Écrire le nouveau tag dans git
         run: |
