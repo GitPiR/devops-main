@@ -1,0 +1,39 @@
+# Garde-fous de la prod : seulement nos images, et jamais en root.
+# Limité à prod : dev reste un terrain d'essai, où l'on peut lancer un nginx pour tester.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: durcir-prod
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: ["prod"]
+  variables:
+    # les conteneurs d'init aussi : ils tournent dans le même pod, avec les mêmes droits
+    - name: conteneurs
+      expression: >-
+        object.spec.containers +
+        (has(object.spec.initContainers) ? object.spec.initContainers : [])
+    - name: podNonRoot
+      expression: >-
+        has(object.spec.securityContext) && has(object.spec.securityContext.runAsNonRoot) &&
+        object.spec.securityContext.runAsNonRoot
+  validations:
+    - expression: "variables.conteneurs.all(c, c.image.startsWith('ghcr.io/gitpir/'))"
+      message: "En prod, seules les images de ghcr.io/gitpir/ sont autorisées : elles ont passé le scan du pipeline."
+    # le réglage d'un conteneur l'emporte sur celui du pod
+    - expression: >-
+        variables.conteneurs.all(c,
+          has(c.securityContext) && has(c.securityContext.runAsNonRoot)
+            ? c.securityContext.runAsNonRoot
+            : variables.podNonRoot)
+      message: "En prod, aucun conteneur ne tourne en root : déclarer securityContext.runAsNonRoot: true."
