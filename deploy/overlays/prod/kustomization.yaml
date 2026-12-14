@@ -6,7 +6,7 @@ resources:
 images:
   - name: api
     newName: ghcr.io/gitpir/devops-main
-    newTag: 2eccac0e
+    newTag: c2ef1953
 replicas:
   - name: api
     count: 2
