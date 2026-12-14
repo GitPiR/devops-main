@@ -1,5 +1,8 @@
 # Le dashboard RED de l'API, versionné : le sidecar de Grafana charge les ConfigMap
 # qui portent le label grafana_dashboard: "1".
+# Variable $namespace (dev, prod), bandeau de stats, SLO (disponibilité, budget d'erreur,
+# historique de l'alerte), codes HTTP et heatmap des latences. Les périodes où l'alerte
+# BudgetErreurApi est déclenchée sont annotées en rouge sur les graphiques.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -20,9 +23,437 @@ data:
       "refresh": "10s",
       "tags": [
         "api",
-        "red"
+        "red",
+        "slo"
+      ],
+      "templating": {
+        "list": [
+          {
+            "name": "namespace",
+            "label": "Namespace",
+            "type": "query",
+            "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+            },
+            "query": {
+              "query": "label_values(http_requests_total, namespace)",
+              "refId": "ns"
+            },
+            "definition": "label_values(http_requests_total, namespace)",
+            "refresh": 2,
+            "multi": true,
+            "includeAll": true,
+            "current": {
+              "selected": true,
+              "text": [
+                "All"
+              ],
+              "value": [
+                "$__all"
+              ]
+            },
+            "sort": 1
+          }
+        ]
+      },
+      "annotations": {
+        "list": [
+          {
+            "builtIn": 1,
+            "datasource": {
+              "type": "grafana",
+              "uid": "-- Grafana --"
+            },
+            "enable": true,
+            "hide": true,
+            "iconColor": "rgba(0, 211, 255, 1)",
+            "name": "Annotations & Alerts",
+            "type": "dashboard"
+          },
+          {
+            "name": "Alerte BudgetErreurApi",
+            "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+            },
+            "enable": true,
+            "iconColor": "red",
+            "expr": "ALERTS{alertname=\"BudgetErreurApi\", alertstate=\"firing\"}",
+            "step": "30s",
+            "titleFormat": "BudgetErreurApi déclenchée",
+            "textFormat": "{{namespace}}",
+            "useValueForTime": false
+          }
+        ]
+      },
+      "links": [
+        {
+          "title": "Alertes Prometheus",
+          "type": "link",
+          "icon": "bolt",
+          "url": "http://localhost:9090/alerts",
+          "targetBlank": true
+        },
+        {
+          "title": "ArgoCD",
+          "type": "link",
+          "icon": "cloud",
+          "url": "https://localhost:8080",
+          "targetBlank": true
+        }
       ],
       "panels": [
+        {
+          "id": 10,
+          "type": "stat",
+          "title": "Trafic",
+          "description": "Requêtes par seconde, par namespace",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 5,
+            "x": 0,
+            "y": 0
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum by (namespace) (rate(http_requests_total{namespace=~\"$namespace\"}[1m]))",
+              "legendFormat": "{{namespace}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "reqps",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "blue",
+                    "value": null
+                  }
+                ]
+              },
+              "color": {
+                "mode": "thresholds"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "background",
+            "graphMode": "area",
+            "textMode": "value_and_name",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 11,
+          "type": "stat",
+          "title": "Taux d'erreur",
+          "description": "Part des réponses 5xx sur la dernière minute. Orange à 1 % (budget du SLO), rouge à 14,4 % (seuil de l'alerte).",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 5,
+            "x": 5,
+            "y": 0
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum by (namespace) (rate(http_requests_total{namespace=~\"$namespace\", status=~\"5..\"}[1m]))\n  /\nsum by (namespace) (rate(http_requests_total{namespace=~\"$namespace\"}[1m]))",
+              "legendFormat": "{{namespace}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.01
+                  },
+                  {
+                    "color": "red",
+                    "value": 0.144
+                  }
+                ]
+              },
+              "color": {
+                "mode": "thresholds"
+              },
+              "decimals": 1
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "background",
+            "graphMode": "area",
+            "textMode": "value_and_name",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 12,
+          "type": "stat",
+          "title": "Latence p95",
+          "description": "95e percentile de la durée des requêtes. Orange à 250 ms, rouge à 1 s.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 5,
+            "x": 10,
+            "y": 0
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "histogram_quantile(0.95, sum by (le, namespace) (rate(http_request_duration_seconds_bucket{namespace=~\"$namespace\"}[1m])))",
+              "legendFormat": "{{namespace}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.25
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              },
+              "color": {
+                "mode": "thresholds"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "background",
+            "graphMode": "area",
+            "textMode": "value_and_name",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 13,
+          "type": "stat",
+          "title": "Pods en ligne",
+          "description": "Pods de l'API que Prometheus arrive à scraper, par namespace",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 4,
+            "x": 15,
+            "y": 0
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "count by (namespace) (up{job=\"api\", namespace=~\"$namespace\"} == 1)",
+              "legendFormat": "{{namespace}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 1
+                  },
+                  {
+                    "color": "green",
+                    "value": 2
+                  }
+                ]
+              },
+              "color": {
+                "mode": "thresholds"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "background",
+            "graphMode": "area",
+            "textMode": "value_and_name",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 14,
+          "type": "stat",
+          "title": "Alerte BudgetErreurApi",
+          "description": "État de l'alerte du SLO dans Prometheus",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 5,
+            "x": 19,
+            "y": 0
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "max(ALERTS{alertname=\"BudgetErreurApi\", alertstate=\"firing\"}) * 2\n  or max(ALERTS{alertname=\"BudgetErreurApi\", alertstate=\"pending\"})\n  or vector(0)",
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "color": {
+                "mode": "thresholds"
+              },
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "OK",
+                      "color": "green",
+                      "index": 0
+                    },
+                    "1": {
+                      "text": "En attente",
+                      "color": "orange",
+                      "index": 1
+                    },
+                    "2": {
+                      "text": "Déclenchée",
+                      "color": "red",
+                      "index": 2
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "background",
+            "graphMode": "none",
+            "textMode": "value",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 20,
+          "type": "row",
+          "title": "Méthode RED",
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 4
+          },
+          "panels": []
+        },
         {
           "id": 1,
           "type": "timeseries",
@@ -36,7 +467,7 @@ data:
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 0
+            "y": 5
           },
           "targets": [
             {
@@ -45,7 +476,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "sum by (namespace) (rate(http_requests_total[1m]))",
+              "expr": "sum by (namespace) (rate(http_requests_total{namespace=~\"$namespace\"}[1m]))",
               "legendFormat": "{{namespace}}"
             }
           ],
@@ -78,7 +509,7 @@ data:
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 0
+            "y": 5
           },
           "targets": [
             {
@@ -87,7 +518,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "sum by (namespace) (rate(http_requests_total{status=~\"5..\"}[1m]))\n  /\nsum by (namespace) (rate(http_requests_total[1m]))",
+              "expr": "sum by (namespace) (rate(http_requests_total{namespace=~\"$namespace\", status=~\"5..\"}[1m]))\n  /\nsum by (namespace) (rate(http_requests_total{namespace=~\"$namespace\"}[1m]))",
               "legendFormat": "{{namespace}}"
             }
           ],
@@ -131,7 +562,7 @@ data:
           "id": 3,
           "type": "timeseries",
           "title": "Duration",
-          "description": "95e percentile de la durée des requêtes",
+          "description": "Percentiles 50, 95 et 99 de la durée des requêtes",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -140,7 +571,7 @@ data:
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 0
+            "y": 5
           },
           "targets": [
             {
@@ -149,15 +580,70 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "histogram_quantile(0.95,\n  sum by (le, namespace) (rate(http_request_duration_seconds_bucket[1m])))",
-              "legendFormat": "{{namespace}}"
+              "expr": "histogram_quantile(0.5, sum by (le, namespace) (rate(http_request_duration_seconds_bucket{namespace=~\"$namespace\"}[1m])))",
+              "legendFormat": "{{namespace}} p50"
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "histogram_quantile(0.95, sum by (le, namespace) (rate(http_request_duration_seconds_bucket{namespace=~\"$namespace\"}[1m])))",
+              "legendFormat": "{{namespace}} p95"
+            },
+            {
+              "refId": "C",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "histogram_quantile(0.99, sum by (le, namespace) (rate(http_request_duration_seconds_bucket{namespace=~\"$namespace\"}[1m])))",
+              "legendFormat": "{{namespace}} p99"
             }
           ],
           "fieldConfig": {
             "defaults": {
               "unit": "s"
             },
-            "overrides": []
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": ".* p50"
+                },
+                "properties": [
+                  {
+                    "id": "custom.lineStyle",
+                    "value": {
+                      "fill": "dash",
+                      "dash": [
+                        10,
+                        10
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": ".* p99"
+                },
+                "properties": [
+                  {
+                    "id": "custom.lineStyle",
+                    "value": {
+                      "fill": "dot",
+                      "dash": [
+                        0,
+                        10
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
           },
           "options": {
             "legend": {
@@ -166,6 +652,402 @@ data:
             },
             "tooltip": {
               "mode": "multi"
+            }
+          }
+        },
+        {
+          "id": 21,
+          "type": "row",
+          "title": "SLO : 99 % de requêtes sans 5xx",
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 13
+          },
+          "panels": []
+        },
+        {
+          "id": 30,
+          "type": "gauge",
+          "title": "Disponibilité sur la période",
+          "description": "Part des requêtes sans 5xx sur toute la période affichée. L'objectif est 99 %.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 6,
+            "x": 0,
+            "y": 14
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "1 - (sum by (namespace) (increase(http_requests_total{namespace=~\"$namespace\", status=~\"5..\"}[$__range]))\n  /\nsum by (namespace) (increase(http_requests_total{namespace=~\"$namespace\"}[$__range])))",
+              "legendFormat": "{{namespace}}",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "decimals": 2,
+              "min": 0.9,
+              "max": 1,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.99
+                  },
+                  {
+                    "color": "green",
+                    "value": 0.995
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showThresholdMarkers": true,
+            "showThresholdLabels": false
+          }
+        },
+        {
+          "id": 31,
+          "type": "bargauge",
+          "title": "Budget d'erreur restant",
+          "description": "Budget de 1 % d'erreurs, calculé sur la période affichée. À 0 %, le SLO n'est plus tenu.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 6,
+            "x": 6,
+            "y": 14
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "clamp_min(1 - (sum by (namespace) (increase(http_requests_total{namespace=~\"$namespace\", status=~\"5..\"}[$__range]))\n  /\nsum by (namespace) (increase(http_requests_total{namespace=~\"$namespace\"}[$__range]))) / 0.01, 0)",
+              "legendFormat": "{{namespace}}",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "decimals": 0,
+              "min": 0,
+              "max": 1,
+              "color": {
+                "mode": "continuous-RdYlGr"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.25
+                  },
+                  {
+                    "color": "green",
+                    "value": 0.5
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "orientation": "horizontal",
+            "displayMode": "gradient",
+            "showUnfilled": true
+          }
+        },
+        {
+          "id": 32,
+          "type": "state-timeline",
+          "title": "Historique de l'alerte BudgetErreurApi",
+          "description": "Vert : OK. Orange : condition remplie, en attente du for: 1m. Rouge : alerte déclenchée.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 12,
+            "x": 12,
+            "y": 14
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "max(ALERTS{alertname=\"BudgetErreurApi\", alertstate=\"firing\"}) * 2\n  or max(ALERTS{alertname=\"BudgetErreurApi\", alertstate=\"pending\"})\n  or vector(0)",
+              "legendFormat": "BudgetErreurApi"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "OK",
+                      "color": "green",
+                      "index": 0
+                    },
+                    "1": {
+                      "text": "En attente",
+                      "color": "orange",
+                      "index": 1
+                    },
+                    "2": {
+                      "text": "Déclenchée",
+                      "color": "red",
+                      "index": 2
+                    }
+                  }
+                }
+              ],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "color": {
+                "mode": "thresholds"
+              },
+              "custom": {
+                "fillOpacity": 80,
+                "lineWidth": 0
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "showValue": "never",
+            "mergeValues": true,
+            "rowHeight": 0.8,
+            "legend": {
+              "showLegend": false
+            },
+            "tooltip": {
+              "mode": "single"
+            }
+          }
+        },
+        {
+          "id": 22,
+          "type": "row",
+          "title": "Détails",
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 21
+          },
+          "panels": []
+        },
+        {
+          "id": 40,
+          "type": "timeseries",
+          "title": "Réponses par code HTTP",
+          "description": "Requêtes par seconde, empilées par code de réponse",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 0,
+            "y": 22
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum by (status) (rate(http_requests_total{namespace=~\"$namespace\"}[1m]))",
+              "legendFormat": "{{status}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "reqps",
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 80,
+                "lineWidth": 0,
+                "stacking": {
+                  "mode": "normal",
+                  "group": "A"
+                }
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "2.."
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "green"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "4.."
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "orange"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "5.."
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "red"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi"
+            }
+          }
+        },
+        {
+          "id": 41,
+          "type": "heatmap",
+          "title": "Distribution des latences",
+          "description": "Nombre de requêtes par tranche de durée : on voit la forme de la latence, pas seulement un percentile",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 12,
+            "y": 22
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum by (le) (increase(http_request_duration_seconds_bucket{namespace=~\"$namespace\"}[1m]))",
+              "legendFormat": "{{le}}",
+              "format": "heatmap"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": []
+          },
+          "options": {
+            "calculate": false,
+            "cellGap": 1,
+            "color": {
+              "mode": "scheme",
+              "scheme": "Oranges",
+              "scale": "exponential",
+              "exponent": 0.5
+            },
+            "yAxis": {
+              "unit": "s"
+            },
+            "rowsFrame": {
+              "layout": "auto"
+            },
+            "tooltip": {
+              "mode": "single",
+              "yHistogram": true
+            },
+            "legend": {
+              "show": true
+            },
+            "exemplars": {
+              "color": "rgba(255,0,255,0.7)"
             }
           }
         }
